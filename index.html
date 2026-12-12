@@ -36,6 +36,7 @@ nav button{flex:1;max-width:150px}
   <input id="email" type="email" placeholder="Email">
   <input id="password" type="password" placeholder="Password (min 6)">
   <button class="wide" id="go">Log in</button>
+  <button class="wide plain" id="google">Continue with Google</button>
   <button class="wide plain" id="switch">New here? Sign up</button>
   <button class="wide plain" id="forgot">Forgot password?</button>
 </section>
@@ -80,7 +81,7 @@ nav button{flex:1;max-width:150px}
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
-import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
 import { getFirestore, doc, getDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, writeBatch, serverTimestamp, arrayUnion, arrayRemove } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 
 const app = initializeApp({
@@ -120,6 +121,10 @@ async function createProfile(name, username) {
   batch.set(doc(db, "users", uid), { name, username, bio: "", createdAt: serverTimestamp() });
   await batch.commit();
 }
+
+$("google").onclick = () => run($("google"), async () => {
+  await signInWithPopup(auth, new GoogleAuthProvider());
+});
 
 $("switch").onclick = () => {
   signup = !signup;
@@ -162,7 +167,10 @@ document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { say("")
 async function enter(user) {
   stops.forEach(stop => stop()); stops = [];
   const snap = await getDoc(doc(db, "users", user.uid));
-  if (!snap.exists()) { show("setup"); return; }
+  if (!snap.exists()) {
+    if (!$("sname").value) $("sname").value = (user.displayName || "").slice(0, 40);
+    say("Choose a username"); show("setup"); return;
+  }
   me = { uid: user.uid, ...snap.data() };
   $("pname").textContent = me.name;
   $("puser").textContent = "@" + me.username;
