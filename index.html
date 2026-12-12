@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NirmalX</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0b0b10;color:#f2f2f7;font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:16px 16px 90px}
+h1{font-size:34px;text-align:center;background:linear-gradient(90deg,#8b5cf6,#ec4899);-webkit-background-clip:text;color:transparent}
+.tag{text-align:center;color:#999;margin-bottom:20px}
+input,textarea{width:100%;background:#17171f;border:1px solid #2a2a36;color:#fff;border-radius:12px;padding:13px;margin-bottom:10px;font:inherit}
+button{border:0;border-radius:12px;padding:12px 16px;font:inherit;font-weight:600;color:#fff;background:linear-gradient(90deg,#8b5cf6,#ec4899)}
+button.wide{width:100%;margin-bottom:10px}
+button.plain{background:#22222c}
+button:disabled{opacity:.5}
+.card{background:#14141b;border-radius:16px;padding:14px;margin-bottom:12px}
+.card img{width:100%;border-radius:12px;margin:8px 0}
+.text{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+.row{display:flex;gap:8px;justify-content:space-between;align-items:center}
+.muted{color:#999;font-size:13px}
+#msg{color:#fbbf24;text-align:center;margin:8px 0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:8px;padding:10px;background:#0b0b10;border-top:1px solid #22222c}
+nav button{flex:1;max-width:150px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>NirmalX</h1>
+<p class="tag">Connect. Share. Vibe.</p>
+<p id="msg">Loading...</p>
+
+<section id="auth" hidden>
+  <input id="name" class="signup" placeholder="Full name" maxlength="40" hidden>
+  <input id="username" class="signup" placeholder="Username (a-z, 0-9, _)" maxlength="20" autocapitalize="none" hidden>
+  <input id="email" type="email" placeholder="Email">
+  <input id="password" type="password" placeholder="Password (min 6)">
+  <button class="wide" id="go">Log in</button>
+  <button class="wide plain" id="switch">New here? Sign up</button>
+  <button class="wide plain" id="forgot">Forgot password?</button>
+</section>
+
+<section id="setup" hidden>
+  <input id="sname" placeholder="Full name" maxlength="40">
+  <input id="suser" placeholder="Choose a username" maxlength="20" autocapitalize="none">
+  <button class="wide" id="finish">Finish profile</button>
+  <button class="wide plain out">Log out</button>
+</section>
+
+<section id="home" hidden>
+  <div class="card">
+    <textarea id="caption" rows="2" maxlength="500" placeholder="What's your vibe?"></textarea>
+    <input id="photo" type="file" accept="image/*">
+    <button class="wide" id="post">Post</button>
+  </div>
+  <div id="feed"></div>
+</section>
+
+<section id="search" hidden>
+  <input id="q" placeholder="Search username" autocapitalize="none">
+  <div id="results"></div>
+</section>
+
+<section id="profile" hidden>
+  <div class="card">
+    <h2 id="pname"></h2>
+    <p class="muted" id="puser"></p>
+    <textarea id="bio" rows="2" maxlength="150" placeholder="Bio"></textarea>
+    <button class="wide" id="savebio">Save bio</button>
+    <button class="wide plain out">Log out</button>
+  </div>
+  <div id="mine"></div>
+</section>
+
+<nav id="nav" hidden>
+  <button class="plain" data-tab="home">Home</button>
+  <button class="plain" data-tab="search">Search</button>
+  <button class="plain" data-tab="profile">Profile</button>
+</nav>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, writeBatch, serverTimestamp, arrayUnion, arrayRemove } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyAm3GBRi3kM03TpvhxtnJE_l6tyvZ3EIgg",
+  authDomain: "nirmalx.firebaseapp.com",
+  projectId: "nirmalx",
+  storageBucket: "nirmalx.firebasestorage.app",
+  messagingSenderId: "62875830965",
+  appId: "1:62875830965:web:b0b946b625c984f1d78cfc"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const say = t => $("msg").textContent = t;
+let me = null, signup = false, busy = false, stops = [];
+
+function show(id) {
+  ["auth","setup","home","search","profile"].forEach(s => $(s).hidden = s !== id);
+  $("nav").hidden = !["home","search","profile"].includes(id);
+}
+
+async function run(button, task) {
+  button.disabled = true; say("Please wait...");
+  try { await task(); }
+  catch (e) { say(e.code ? "Error: " + e.code : e.message); }
+  button.disabled = false;
+}
+
+function checkProfile(name, username) {
+  if (!name) throw new Error("Enter your name");
+  if (!/^[a-z0-9_]{3,20}$/.test(username)) throw new Error("Username: 3-20 letters, numbers or _");
+}
+
+async function createProfile(name, username) {
+  if ((await getDoc(doc(db, "usernames", username))).exists()) throw new Error("Username already taken");
+  const uid = auth.currentUser.uid, batch = writeBatch(db);
+  batch.set(doc(db, "usernames", username), { uid });
+  batch.set(doc(db, "users", uid), { name, username, bio: "", createdAt: serverTimestamp() });
+  await batch.commit();
+}
+
+$("switch").onclick = () => {
+  signup = !signup;
+  document.querySelectorAll(".signup").forEach(e => e.hidden = !signup);
+  $("go").textContent = signup ? "Sign up" : "Log in";
+  $("switch").textContent = signup ? "Have an account? Log in" : "New here? Sign up";
+  say("");
+};
+
+$("go").onclick = () => run($("go"), async () => {
+  const email = $("email").value.trim(), pass = $("password").value;
+  if (!signup) { await signInWithEmailAndPassword(auth, email, pass); return; }
+  const name = $("name").value.trim(), username = $("username").value.trim().toLowerCase();
+  checkProfile(name, username);
+  busy = true;
+  try {
+    await createUserWithEmailAndPassword(auth, email, pass);
+    await createProfile(name, username);
+  } finally {
+    busy = false;
+    if (auth.currentUser) await enter(auth.currentUser);
+  }
+});
+
+$("finish").onclick = () => run($("finish"), async () => {
+  const name = $("sname").value.trim(), username = $("suser").value.trim().toLowerCase();
+  checkProfile(name, username);
+  await createProfile(name, username);
+  await enter(auth.currentUser);
+});
+
+$("forgot").onclick = () => run($("forgot"), async () => {
+  await sendPasswordResetEmail(auth, $("email").value.trim());
+  say("Reset email sent (check spam too)");
+});
+
+document.querySelectorAll(".out").forEach(b => b.onclick = () => signOut(auth));
+document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { say(""); show(b.dataset.tab); });
+
+async function enter(user) {
+  stops.forEach(stop => stop()); stops = [];
+  const snap = await getDoc(doc(db, "users", user.uid));
+  if (!snap.exists()) { show("setup"); return; }
+  me = { uid: user.uid, ...snap.data() };
+  $("pname").textContent = me.name;
+  $("puser").textContent = "@" + me.username;
+  $("bio").value = me.bio;
+  say(""); show("home"); watchPosts();
+}
+
+onAuthStateChanged(auth, user => {
+  if (busy) return;
+  if (user) { enter(user).catch(e => say("Error: " + (e.code || e.message))); return; }
+  stops.forEach(stop => stop()); stops = []; me = null;
+  ["feed","mine","results"].forEach(id => $(id).replaceChildren());
+  say(""); show("auth");
+});
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function postCard(snap) {
+  const p = snap.data(), card = el("div", "", "card");
+  const when = p.createdAt ? p.createdAt.toDate().toLocaleString("en-IN") : "now";
+  const head = el("div", "", "row");
+  head.append(el("b", "@" + p.username), el("span", when, "muted"));
+  card.append(head);
+  if (p.text) card.append(el("p", p.text, "text"));
+  if (p.image && p.image.startsWith("data:image/jpeg;base64,")) {
+    const img = el("img"); img.src = p.image; card.append(img);
+  }
+  const liked = p.likes.includes(me.uid), foot = el("div", "", "row");
+  const like = el("button", (liked ? "❤️ " : "🤍 ") + p.likes.length, "plain");
+  like.onclick = () => updateDoc(snap.ref, { likes: liked ? arrayRemove(me.uid) : arrayUnion(me.uid) }).catch(e => say("Error: " + e.code));
+  foot.append(like);
+  if (p.uid === me.uid) {
+    const del = el("button", "Delete", "plain");
+    del.onclick = () => confirm("Delete this post?") && deleteDoc(snap.ref).catch(e => say("Error: " + e.code));
+    foot.append(del);
+  }
+  card.append(foot);
+  return card;
+}
+
+function watchPosts() {
+  const posts = collection(db, "posts");
+  const fail = e => say("Error: " + e.code);
+  stops.push(onSnapshot(query(posts, orderBy("createdAt", "desc"), limit(20)), s =>
+    $("feed").replaceChildren(...s.docs.map(postCard)), fail));
+  stops.push(onSnapshot(query(posts, where("uid", "==", me.uid)), s => {
+    const docs = [...s.docs].sort((a, b) => (b.data().createdAt?.seconds ?? 1e12) - (a.data().createdAt?.seconds ?? 1e12));
+    $("mine").replaceChildren(...docs.map(postCard));
+  }, fail));
+}
+
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 900 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const data = c.toDataURL("image/jpeg", 0.7);
+  if (data.length > 700000) throw new Error("Photo too large, choose another");
+  return data;
+}
+
+$("post").onclick = () => run($("post"), async () => {
+  const text = $("caption").value.trim(), file = $("photo").files[0];
+  if (!text && !file) throw new Error("Write something or add a photo");
+  const image = file ? await shrink(file) : "";
+  await addDoc(collection(db, "posts"), { uid: me.uid, username: me.username, text, image, likes: [], createdAt: serverTimestamp() });
+  $("caption").value = ""; $("photo").value = ""; say("Posted!");
+});
+
+$("savebio").onclick = () => run($("savebio"), async () => {
+  await updateDoc(doc(db, "users", me.uid), { bio: $("bio").value.trim() });
+  say("Bio saved");
+});
+
+let searchNo = 0;
+$("q").oninput = async () => {
+  const q = $("q").value.trim().toLowerCase(), no = ++searchNo;
+  if (!q) { $("results").replaceChildren(); return; }
+  try {
+    const s = await getDocs(query(collection(db, "users"), where("username", ">=", q), where("username", "<=", q + "\uf8ff"), limit(10)));
+    if (no !== searchNo) return;
+    $("results").replaceChildren(...s.docs.map(d => {
+      const u = d.data(), card = el("div", "", "card");
+      card.append(el("b", "@" + u.username), el("p", u.name, "muted"), el("p", u.bio, "text"));
+      return card;
+    }));
+    if (s.empty) $("results").replaceChildren(el("p", "No user found", "muted"));
+  } catch (e) { say("Error: " + e.code); }
+};
+</script>
+</body>
+</html>
