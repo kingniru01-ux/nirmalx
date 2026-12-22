@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Nirmal Skybird</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; background: #70c5ce;
+    font-family: -apple-system, Roboto, Arial, sans-serif;
+    overflow: hidden; user-select: none;
+  }
+  #wrap { position: relative; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud {
+    position: absolute; top: 20px; left: 0; right: 0;
+    text-align: center; color: #fff; font-size: 42px; font-weight: 800;
+    text-shadow: 2px 2px 0 #000; pointer-events: none; display: none;
+  }
+  #best {
+    position: absolute; top: 72px; left: 0; right: 0;
+    text-align: center; color: #fff; font-size: 16px; font-weight: 600;
+    text-shadow: 1px 1px 0 #000; pointer-events: none; display: none;
+  }
+  #muteBtn {
+    position: absolute; top: 16px; right: 16px; width: 44px; height: 44px;
+    border-radius: 50%; border: none; background: rgba(0,0,0,0.35); color: #fff;
+    font-size: 20px; display: flex; align-items: center; justify-content: center;
+  }
+  .screen {
+    position: absolute; inset: 0; display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: rgba(0,0,0,0.45); color: #fff; text-align: center; padding: 20px;
+  }
+  .screen.hidden { display: none; }
+  .title {
+    font-size: 36px; font-weight: 800; text-shadow: 2px 2px 0 #000;
+    color: #FFD400; letter-spacing: 1px;
+  }
+  .tagline { font-size: 15px; color: #ffe; margin-top: -8px; }
+  .bigBtn {
+    padding: 16px 44px; font-size: 20px; font-weight: 700;
+    background: #FFD400; color: #5c3d00; border: none; border-radius: 12px;
+    box-shadow: 0 4px 0 #b88e00;
+  }
+  .score { font-size: 17px; color: #ffe; }
+  #hint {
+    position: absolute; bottom: 30px; left: 0; right: 0;
+    text-align: center; color: #fff; font-size: 14px; text-shadow: 1px 1px 0 #000;
+    display: none;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <button id="muteBtn">🔊</button>
+  <div id="hud">0</div>
+  <div id="best">Best: 0</div>
+  <div id="hint">Screen par tap karo udne ke liye</div>
+
+  <div id="startScreen" class="screen">
+    <div class="title">Nirmal Skybird</div>
+    <div class="tagline">Tap karo, udo, pipes se bacho</div>
+    <button class="bigBtn" id="playBtn">Play</button>
+    <div class="score" id="startBest"></div>
+  </div>
+
+  <div id="overlay" class="screen hidden">
+    <div class="title" style="font-size:28px;">Game Over</div>
+    <div class="score" id="finalScore"></div>
+    <button class="bigBtn" id="restartBtn">Fir se khelo</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const hud = document.getElementById('hud');
+  const bestEl = document.getElementById('best');
+  const startBestEl = document.getElementById('startBest');
+  const overlay = document.getElementById('overlay');
+  const startScreen = document.getElementById('startScreen');
+  const finalScoreEl = document.getElementById('finalScore');
+  const hint = document.getElementById('hint');
+  const playBtn = document.getElementById('playBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const muteBtn = document.getElementById('muteBtn');
+
+  let W, H, DPR;
+  function resize(){
+    DPR = window.devicePixelRatio || 1;
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let best = parseInt(localStorage.getItem('nirmalSkybirdBest') || '0', 10);
+  bestEl.textContent = 'Best: ' + best;
+  startBestEl.textContent = 'Best Score: ' + best;
+
+  let muted = localStorage.getItem('nirmalSkybirdMuted') === '1';
+  muteBtn.textContent = muted ? '🔇' : '🔊';
+  muteBtn.onclick = () => {
+    muted = !muted;
+    localStorage.setItem('nirmalSkybirdMuted', muted ? '1' : '0');
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+  };
+
+  let audioCtx = null;
+  function getAudioCtx(){
+    if (!audioCtx){
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch(e){ audioCtx = null; }
+    }
+    return audioCtx;
+  }
+  function beep(freq, dur, type){
+    if (muted) return;
+    const ac = getAudioCtx();
+    if (!ac) return;
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.15, ac.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start();
+    osc.stop(ac.currentTime + dur);
+  }
+  function sfxFlap(){ beep(520, 0.09, 'square'); }
+  function sfxPoint(){ beep(880, 0.12, 'sine'); }
+  function sfxCrash(){ beep(140, 0.35, 'sawtooth'); }
+
+  const GRAVITY = 1400;
+  const FLAP_VY = -430;
+  const PIPE_GAP = 190;
+  const PIPE_W = 70;
+  let PIPE_SPEED = 170;
+
+  let bird, pipes, score, phase, lastTime, pipeTimer;
+  // phase: 'start' | 'playing' | 'over'
+
+  function reset(){
+    bird = { x: W * 0.3, y: H / 2, vy: 0, r: 16, rot: 0 };
+    pipes = [];
+    score = 0;
+    PIPE_SPEED = 170;
+    pipeTimer = 0;
+    hud.textContent = '0';
+  }
+
+  function showStart(){
+    phase = 'start';
+    reset();
+    startScreen.classList.remove('hidden');
+    overlay.classList.add('hidden');
+    hud.style.display = 'none';
+    bestEl.style.display = 'none';
+    hint.style.display = 'none';
+    startBestEl.textContent = 'Best Score: ' + best;
+    lastTime = performance.now();
+    draw();
+  }
+
+  function startGame(){
+    phase = 'playing';
+    reset();
+    startScreen.classList.add('hidden');
+    overlay.classList.add('hidden');
+    hud.style.display = 'block';
+    bestEl.style.display = 'block';
+    hint.style.display = 'block';
+    pipeTimer = 0;
+    spawnPipe();
+    lastTime = performance.now();
+  }
+
+  function spawnPipe(){
+    const margin = 80;
+    const gapY = margin + Math.random() * (H - margin*2 - PIPE_GAP);
+    pipes.push({ x: W + PIPE_W, gapY: gapY, passed: false });
+  }
+
+  function flap(){
+    if (phase === 'start'){
+      startGame();
+      bird.vy = FLAP_VY;
+      sfxFlap();
+      return;
+    }
+    if (phase === 'over'){
+      startGame();
+      bird.vy = FLAP_VY;
+      sfxFlap();
+      return;
+    }
+    hint.style.display = 'none';
+    bird.vy = FLAP_VY;
+    sfxFlap();
+  }
+
+  function endGame(){
+    phase = 'over';
+    sfxCrash();
+    if (score > best){
+      best = score;
+      localStorage.setItem('nirmalSkybirdBest', String(best));
+      bestEl.textContent = 'Best: ' + best;
+    }
+    finalScoreEl.textContent = 'Score: ' + score + (score >= best ? ' — naya best!' : '');
+    overlay.classList.remove('hidden');
+  }
+
+  function update(dt){
+    if (phase !== 'playing') return;
+
+    bird.vy += GRAVITY * dt;
+    bird.y += bird.vy * dt;
+    bird.rot = Math.max(-0.5, Math.min(1.2, bird.vy / 500));
+
+    if (bird.y - bird.r < 0){
+      bird.y = bird.r;
+      bird.vy = 0;
+    }
+    if (bird.y + bird.r > H){
+      endGame();
+      return;
+    }
+
+    pipeTimer += dt;
+    if (pipeTimer > 1.5){
+      pipeTimer = 0;
+      spawnPipe();
+    }
+
+    for (let i = pipes.length - 1; i >= 0; i--){
+      const p = pipes[i];
+      p.x -= PIPE_SPEED * dt;
+
+      if (!p.passed && p.x + PIPE_W < bird.x - bird.r){
+        p.passed = true;
+        score++;
+        hud.textContent = score;
+        sfxPoint();
+        PIPE_SPEED = 170 + Math.min(score * 4, 110);
+      }
+
+      const topH = p.gapY - PIPE_GAP / 2;
+      const botY = p.gapY + PIPE_GAP / 2;
+      const bx = bird.x, by = bird.y, br = bird.r;
+      if (bx + br > p.x && bx - br < p.x + PIPE_W){
+        if (by - br < topH || by + br > botY){
+          endGame();
+          return;
+        }
+      }
+
+      if (p.x + PIPE_W < -10) pipes.splice(i, 1);
+    }
+  }
+
+  function drawBird(){
+    ctx.save();
+    ctx.translate(bird.x, bird.y);
+    ctx.rotate((bird.rot || 0) * 0.6);
+    ctx.fillStyle = '#FFD400';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, bird.r, bird.r * 0.8, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#E2231A';
+    ctx.beginPath();
+    ctx.moveTo(bird.r - 2, -4);
+    ctx.lineTo(bird.r + 10, 0);
+    ctx.lineTo(bird.r - 2, 4);
+    ctx.fill();
+    ctx.fillStyle = '#2C2C2C';
+    ctx.beginPath();
+    ctx.arc(4, -5, 2.5, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPipe(p){
+    const topH = p.gapY - PIPE_GAP / 2;
+    const botY = p.gapY + PIPE_GAP / 2;
+    ctx.fillStyle = '#3FA34D';
+    ctx.strokeStyle = '#2d7d3a';
+    ctx.lineWidth = 3;
+    ctx.fillRect(p.x, 0, PIPE_W, topH);
+    ctx.strokeRect(p.x, 0, PIPE_W, topH);
+    ctx.fillRect(p.x, botY, PIPE_W, H - botY);
+    ctx.strokeRect(p.x, botY, PIPE_W, H - botY);
+    ctx.fillRect(p.x - 4, topH - 24, PIPE_W + 8, 24);
+    ctx.strokeRect(p.x - 4, topH - 24, PIPE_W + 8, 24);
+    ctx.fillRect(p.x - 4, botY, PIPE_W + 8, 24);
+    ctx.strokeRect(p.x - 4, botY, PIPE_W + 8, 24);
+  }
+
+  function drawCloud(x, y, s){
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 22*s, 14*s, 0, 0, Math.PI*2);
+    ctx.ellipse(x+18*s, y+4*s, 16*s, 11*s, 0, 0, Math.PI*2);
+    ctx.ellipse(x-18*s, y+4*s, 16*s, 11*s, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function draw(){
+    ctx.clearRect(0, 0, W, H);
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#70c5ce');
+    grad.addColorStop(1, '#bfe9ee');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    drawCloud(W*0.2, H*0.15, 1);
+    drawCloud(W*0.75, H*0.25, 1.3);
+    drawCloud(W*0.5, H*0.08, 0.8);
+
+    ctx.fillStyle = 'rgba(222,184,135,0.9)';
+    ctx.fillRect(0, H - 24, W, 24);
+
+    for (const p of pipes) drawPipe(p);
+    drawBird();
+  }
+
+  function loop(now){
+    const dt = Math.min(0.033, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); flap(); });
+  playBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
+  restartBtn.addEventListener('click', (e) => { e.stopPropagation(); startGame(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.key === 'ArrowUp'){
+      e.preventDefault();
+      flap();
+    }
+  });
+
+  showStart();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
